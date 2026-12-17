@@ -1,64 +1,418 @@
-const MAIN_TAB_NAME = 'qualification sheet for Phone & Email ';
-
-function onEdit(e) {
-  if (!e || !e.range) return;
-
-  const ss = e.source;
-  const sourceSheet = ss.getActiveSheet();
-  const range = e.range;
-  const editedRow = range.getRow();
-  const editedCol = range.getColumn();
-
-  // Sirf single cell edit aur data rows (row 2+) par chale
-  if (editedRow < 2 || range.getNumRows() > 1 || range.getNumColumns() > 1) return;
-
-  // Check karo ke edited column 'Lead_Status' hai ya nahi
-  const headers = sourceSheet.getRange(1, 1, 1, sourceSheet.getLastColumn()).getValues()[0];
-  const editedHeader = String(headers[editedCol - 1] || '').trim().toLowerCase();
-  if (editedHeader !== 'lead_status') return;
-
-  const selectedStage = String(range.getValue() || '').trim();
-  if (!selectedStage) return;
-
-  const currentTabName = sourceSheet.getName().trim();
-
-  // Agar usi tab ka naam choose kiya hai jisme abhi ho to kuch na karo
-  if (selectedStage.toLowerCase() === currentTabName.toLowerCase()) return;
-
-  const isFromMain = currentTabName.toLowerCase() === MAIN_TAB_NAME.trim().toLowerCase();
-
-  // Last_Contacted update karo (agar stage tab se edit ho raha hai)
-  const lastContactIdx = headers.findIndex((h) => String(h || '').trim().toLowerCase() === 'last_contacted');
-  if (!isFromMain && lastContactIdx > -1) {
-    sourceSheet.getRange(editedRow, lastContactIdx + 1).setValue(new Date());
-  }
-
-  // Selected stage ke naam ka tab dhoondho; na ho to naya bana do
-  let targetSheet = ss.getSheets().find(
-    (s) => s.getName().trim().toLowerCase() === selectedStage.toLowerCase()
-  );
-
-  const validationRule = range.getDataValidation();
-
-  if (!targetSheet) {
-    targetSheet = ss.insertSheet(selectedStage);
-    targetSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    if (validationRule) {
-      targetSheet.getRange(2, editedCol, 999, 1).setDataValidation(validationRule);
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leads Search & Export</title>
+  <style>
+    :root {
+      /* HubSpot-inspired Light Palette */
+      --bg: #f5f8fa;
+      --surface: #ffffff;
+      --surface-2: #f5f8fa;
+      --header-bg: #2d3e50;
+      --header-text: #ffffff;
+      --text: #33475b;
+      --heading: #2d3e50;
+      --muted: #516f90;
+      --border: #cbd6e2;
+      --border-soft: #dfe3eb;
+      --accent: #ff7a59;
+      --accent-hover: #ff5c35;
+      --accent-soft: rgba(255, 122, 89, 0.16);
+      --secondary: #0091ae;
+      --secondary-hover: #007a92;
+      --success: #00a4bd;
+      --success-hover: #008ca3;
+      --row-hover: #f0f6fa;
+      --badge-bg: #eaf0f6;
+      --badge-text: #2d3e50;
+      --arch-bg: #fde8e8;
+      --arch-text: #b91c1c;
     }
-  }
 
-  // Row ka data target tab mein bhejo
-  const rowData = sourceSheet.getRange(editedRow, 1, 1, headers.length).getValues()[0];
-  targetSheet.appendRow(rowData);
+    html[data-theme="dark"] {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0f172a;
+      --header-bg: #0b1220;
+      --header-text: #f8fafc;
+      --text: #e2e8f0;
+      --heading: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+      --border-soft: #273549;
+      --accent: #ff7a59;
+      --accent-hover: #ff5c35;
+      --accent-soft: rgba(255, 122, 89, 0.2);
+      --secondary: #38bdf8;
+      --secondary-hover: #0ea5e9;
+      --success: #00a4bd;
+      --success-hover: #0891b2;
+      --row-hover: #273549;
+      --badge-bg: #334155;
+      --badge-text: #e2e8f0;
+      --arch-bg: #7f1d1d;
+      --arch-text: #fecaca;
+    }
 
-  if (validationRule) {
-    targetSheet.getRange(targetSheet.getLastRow(), editedCol).setDataValidation(validationRule);
-  }
+    * { box-sizing: border-box; font-family: "Lexend Deca", "Helvetica Neue", system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    .topbar {
+      background: var(--header-bg);
+      color: var(--header-text);
+      padding: 14px 24px;
+      border-bottom: 3px solid var(--accent);
+    }
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .topbar h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    .topbar-sub { font-size: 12.5px; color: #cbd6e2; margin-top: 2px; }
+    .top-right { display: flex; align-items: center; gap: 12px; }
+    .count-pill {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .container { max-width: 1360px; margin: 0 auto; padding: 20px 24px 36px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 4px rgba(45, 62, 80, 0.06);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--heading);
+      margin-bottom: 5px;
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--heading);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    input::placeholder { color: var(--muted); opacity: 0.75; }
+    input:focus, select:focus {
+      border-color: var(--secondary);
+      background: var(--surface);
+      box-shadow: 0 0 0 3px rgba(0, 145, 174, 0.15);
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-soft);
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    button {
+      padding: 9px 18px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #ffffff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-success { background: var(--success); color: #ffffff; }
+    .btn-success:hover { background: var(--success-hover); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--heading);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--secondary); color: var(--secondary); }
+    .btn-theme {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      padding: 6px 12px;
+      font-size: 12px;
+    }
+    .btn-theme:hover { background: rgba(255, 255, 255, 0.22); }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(45, 62, 80, 0.06);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 11px 13px;
+      border-bottom: 1px solid var(--border-soft);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      background: var(--surface-2);
+      color: var(--heading);
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      border-bottom: 2px solid var(--border);
+      position: sticky;
+      top: 0;
+    }
+    tr:hover td { background: var(--row-hover); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .badge {
+      padding: 3px 9px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      border: 1px solid var(--border-soft);
+    }
+    .badge-arch { background: var(--arch-bg); color: var(--arch-text); border-color: transparent; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <h1>Leads Search & Export</h1>
+        <div class="topbar-sub" id="statusText">Ready — dedup_key, date, zip, niche ya koi bhi filter use karo</div>
+      </div>
+      <div class="top-right">
+        <span class="count-pill" id="countText">0 results</span>
+        <button class="btn-theme" id="themeBtn" onclick="toggleTheme()">Dark Mode</button>
+      </div>
+    </div>
+  </header>
 
-  // Main tab se edit hua hai -> copy bheji, main tab ki row delete nahi hogi
-  // Kisi aur tab se edit hua hai -> row move hui, current tab se row delete ho jayegi
-  if (!isFromMain) {
-    sourceSheet.deleteRow(editedRow);
-  }
-}
+  <main class="container">
+    <div class="card">
+      <div class="grid">
+        <div>
+          <label>Exact / Partial dedup_key</label>
+          <input id="dedup_key" type="text" placeholder="e.g. web:example.com" />
+        </div>
+        <div>
+          <label>Specific Date</label>
+          <input id="date" type="date" />
+        </div>
+        <div>
+          <label>Keyword (Title / Email / Phone)</label>
+          <input id="q" type="text" placeholder="e.g. roofing or @gmail.com" />
+        </div>
+        <div>
+          <label>Zip Code</label>
+          <input id="zip_code" type="text" placeholder="e.g. 45654" />
+        </div>
+        <div>
+          <label>Niche</label>
+          <input id="niche" type="text" placeholder="e.g. roofing, alaska" />
+        </div>
+        <div>
+          <label>City</label>
+          <input id="city" type="text" placeholder="e.g. Birmingham" />
+        </div>
+        <div>
+          <label>Lead Status</label>
+          <input id="lead_status" type="text" placeholder="e.g. New, Dump" />
+        </div>
+        <div>
+          <label>Records Scope</label>
+          <select id="archived_mode">
+            <option value="all" selected>All (Active + Dump)</option>
+            <option value="active">Active Only</option>
+            <option value="archived">Archived / Dump Only</option>
+          </select>
+        </div>
+        <div>
+          <label>Custom Limit (1 - 1000)</label>
+          <input id="limit" type="number" min="1" max="1000" value="10" list="limitPresets" />
+          <datalist id="limitPresets">
+            <option value="1"></option>
+            <option value="5"></option>
+            <option value="10"></option>
+            <option value="25"></option>
+            <option value="50"></option>
+            <option value="100"></option>
+          </datalist>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn-primary" onclick="runSearch()">Search Leads</button>
+        <button class="btn-success" onclick="downloadCSV()">Download CSV</button>
+        <button class="btn-secondary" onclick="clearFilters()">Reset Filters</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>Phone</th>
+            <th>Email</th>
+            <th>Website</th>
+            <th>Niche</th>
+            <th>City</th>
+            <th>Zip</th>
+            <th>Status</th>
+            <th>Archived</th>
+            <th>dedup_key</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody">
+          <tr><td colspan="10" class="muted">Single lead ke liye dedup_key daalo, kisi din ke liye Date select karo, ya Search Leads dabao.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const WEBHOOK_URL = 'https://n8n.crm2automation.com/webhook/search-leads';
+    let lastRows = [];
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      localStorage.setItem('leads_ui_theme', theme);
+      document.getElementById('themeBtn').textContent = theme === 'light' ? 'Dark Mode' : 'Light Mode';
+    }
+
+    function toggleTheme() {
+      const current = document.documentElement.getAttribute('data-theme') || 'light';
+      applyTheme(current === 'light' ? 'dark' : 'light');
+    }
+
+    (function initTheme() {
+      const saved = localStorage.getItem('leads_ui_theme');
+      applyTheme(saved === 'dark' ? 'dark' : 'light');
+    })();
+
+    function getFilters() {
+      const rawLimit = parseInt(document.getElementById('limit').value, 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 1000) : 10;
+      document.getElementById('limit').value = limit;
+
+      return {
+        dedup_key: document.getElementById('dedup_key').value.trim(),
+        date: document.getElementById('date').value.trim(),
+        q: document.getElementById('q').value.trim(),
+        zip_code: document.getElementById('zip_code').value.trim(),
+        niche: document.getElementById('niche').value.trim(),
+        city: document.getElementById('city').value.trim(),
+        lead_status: document.getElementById('lead_status').value.trim(),
+        archived_mode: document.getElementById('archived_mode').value,
+        limit
+      };
+    }
+
+    async function runSearch() {
+      const statusEl = document.getElementById('statusText');
+      statusEl.textContent = 'Searching Postgres...';
+
+      try {
+        const res = await fetch(WEBHOOK_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(getFilters())
+        });
+        const data = await res.json();
+        const rows = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : (data ? [data] : []));
+        lastRows = rows.filter(r => r && (r.dedup_key || r.id || r.title));
+        renderTable(lastRows);
+        document.getElementById('countText').textContent = `${lastRows.length} results`;
+        statusEl.textContent = 'Search complete';
+      } catch (err) {
+        statusEl.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    function esc(val) {
+      return String(val ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    function renderTable(rows) {
+      const tbody = document.getElementById('resultsBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="muted">In filters par koi record nahi mila.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td>${esc(r.title)}</td>
+          <td>${esc(r.phone)}</td>
+          <td>${esc(r.email)}</td>
+          <td>${esc(r.website)}</td>
+          <td>${esc(r.niche)}</td>
+          <td>${esc(r.city)}</td>
+          <td>${esc(r.zip_code)}</td>
+          <td><span class="badge">${esc(r.lead_status)}</span></td>
+          <td>${r.is_archived ? '<span class="badge badge-arch">Yes</span>' : 'No'}</td>
+          <td class="muted">${esc(r.dedup_key)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function downloadCSV() {
+      if (!lastRows.length) {
+        alert('Pehle search karke data lao, phir CSV download hoga.');
+        return;
+      }
+      const cols = ['dedup_key','title','phone','email','website','niche','city','zip_code','lead_status','is_archived','fb_link','insta_link','li_link','sales_notes'];
+      const csvLines = [
+        cols.join(','),
+        ...lastRows.map(row => cols.map(c => `"${String(row[c] ?? '').replace(/"/g, '""')}"`).join(','))
+      ];
+      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `leads-export-${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function clearFilters() {
+      ['dedup_key','date','q','zip_code','niche','city','lead_status'].forEach(id => document.getElementById(id).value = '');
+      document.getElementById('archived_mode').value = 'all';
+      document.getElementById('limit').value = '10';
+      runSearch();
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT') runSearch();
+    });
+  </script>
+</body>
+</html>
