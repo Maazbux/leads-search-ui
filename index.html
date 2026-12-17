@@ -1,0 +1,64 @@
+const MAIN_TAB_NAME = 'qualification sheet for Phone & Email ';
+
+function onEdit(e) {
+  if (!e || !e.range) return;
+
+  const ss = e.source;
+  const sourceSheet = ss.getActiveSheet();
+  const range = e.range;
+  const editedRow = range.getRow();
+  const editedCol = range.getColumn();
+
+  // Sirf single cell edit aur data rows (row 2+) par chale
+  if (editedRow < 2 || range.getNumRows() > 1 || range.getNumColumns() > 1) return;
+
+  // Check karo ke edited column 'Lead_Status' hai ya nahi
+  const headers = sourceSheet.getRange(1, 1, 1, sourceSheet.getLastColumn()).getValues()[0];
+  const editedHeader = String(headers[editedCol - 1] || '').trim().toLowerCase();
+  if (editedHeader !== 'lead_status') return;
+
+  const selectedStage = String(range.getValue() || '').trim();
+  if (!selectedStage) return;
+
+  const currentTabName = sourceSheet.getName().trim();
+
+  // Agar usi tab ka naam choose kiya hai jisme abhi ho to kuch na karo
+  if (selectedStage.toLowerCase() === currentTabName.toLowerCase()) return;
+
+  const isFromMain = currentTabName.toLowerCase() === MAIN_TAB_NAME.trim().toLowerCase();
+
+  // Last_Contacted update karo (agar stage tab se edit ho raha hai)
+  const lastContactIdx = headers.findIndex((h) => String(h || '').trim().toLowerCase() === 'last_contacted');
+  if (!isFromMain && lastContactIdx > -1) {
+    sourceSheet.getRange(editedRow, lastContactIdx + 1).setValue(new Date());
+  }
+
+  // Selected stage ke naam ka tab dhoondho; na ho to naya bana do
+  let targetSheet = ss.getSheets().find(
+    (s) => s.getName().trim().toLowerCase() === selectedStage.toLowerCase()
+  );
+
+  const validationRule = range.getDataValidation();
+
+  if (!targetSheet) {
+    targetSheet = ss.insertSheet(selectedStage);
+    targetSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    if (validationRule) {
+      targetSheet.getRange(2, editedCol, 999, 1).setDataValidation(validationRule);
+    }
+  }
+
+  // Row ka data target tab mein bhejo
+  const rowData = sourceSheet.getRange(editedRow, 1, 1, headers.length).getValues()[0];
+  targetSheet.appendRow(rowData);
+
+  if (validationRule) {
+    targetSheet.getRange(targetSheet.getLastRow(), editedCol).setDataValidation(validationRule);
+  }
+
+  // Main tab se edit hua hai -> copy bheji, main tab ki row delete nahi hogi
+  // Kisi aur tab se edit hua hai -> row move hui, current tab se row delete ho jayegi
+  if (!isFromMain) {
+    sourceSheet.deleteRow(editedRow);
+  }
+}
