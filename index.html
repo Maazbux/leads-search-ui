@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Leads Search & Export</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%230b1220'/%3E%3Ccircle cx='43' cy='21' r='9' fill='%23ff7a59'/%3E%3C/svg%3E"
+  />
   <style>
     :root {
       /* HubSpot-inspired Light Palette */
@@ -221,7 +226,7 @@
       <div class="grid">
         <div>
           <label>Exact / Partial dedup_key</label>
-          <input id="dedup_key" type="text" placeholder="e.g. web:example.com" />
+          <input id="dedup_key" type="text" placeholder="e.g. web:imperial-residential.co.uk" />
         </div>
         <div>
           <label>Specific Date</label>
@@ -339,20 +344,26 @@
 
     async function runSearch() {
       const statusEl = document.getElementById('statusText');
+      const filters = getFilters();
       statusEl.textContent = 'Searching Postgres...';
 
       try {
         const res = await fetch(WEBHOOK_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(getFilters())
+          body: JSON.stringify(filters)
         });
         const data = await res.json();
-        const rows = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : (data ? [data] : []));
+        const rows = Array.isArray(data)
+          ? data
+          : (Array.isArray(data?.data) ? data.data : (data && typeof data === 'object' ? [data] : []));
+
         lastRows = rows.filter(r => r && (r.dedup_key || r.id || r.title));
         renderTable(lastRows);
         document.getElementById('countText').textContent = `${lastRows.length} results`;
-        statusEl.textContent = 'Search complete';
+        statusEl.textContent = filters.dedup_key
+          ? `Searched dedup_key: ${filters.dedup_key}`
+          : 'Search complete';
       } catch (err) {
         statusEl.textContent = 'Error: ' + err.message;
       }
